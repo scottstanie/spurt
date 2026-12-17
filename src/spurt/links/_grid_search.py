@@ -47,7 +47,9 @@ class GridSearchLinearModel(Parameters, LinkModelInterface):
         These are constant for a given design matrix and search ranges,
         so computing them once avoids redundant work per link.
         """
-        axes = [np.arange(s.start, s.stop, s.step) for s in self.ranges]
+        axes = [
+            np.arange(s.start, s.stop, s.step, dtype=np.float64) for s in self.ranges
+        ]
         self._grid_shape = tuple(len(a) for a in axes)
         grids = np.meshgrid(*axes, indexing="ij")
         self._grid_flat = np.column_stack([g.ravel() for g in grids])
@@ -304,7 +306,12 @@ class GridSearchLinearModel(Parameters, LinkModelInterface):
 
         # Evaluate actual coherence at refined parameters
         coh = self._eval_coherence(params, wrapdata, wts)
-
+        # A clipped stencil at a boundary or a non-quadratic peak can
+        # move a solution away from the best grid point.
+        grid_coh = coherence[best_idx, np.arange(nlinks)]
+        keep_grid = coh <= grid_coh + 1e-14
+        params[:, keep_grid] = self._grid_flat[best_idx[keep_grid]].T
+        coh[keep_grid] = grid_coh[keep_grid]
         return params, coh
 
     def _eval_coherence(

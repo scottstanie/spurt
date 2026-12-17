@@ -108,9 +108,10 @@ def test_grid_estimate_many():
     vels = np.ogrid[vel_range]
     demerrs = np.ogrid[demerr_range]
 
-    # Create model
+    # Noise moves the test signals outside the nominal grid, especially
+    # at its edges. Include these injected values in the recovery test.
     model = spurt.links.GridSearchLinearModel(
-        matrix=amat, ranges=(vel_range, demerr_range)
+        matrix=amat, ranges=(slice(-120.0, 120.1, 5.0), slice(-10.0, 10.1, 0.5))
     )
 
     vv, dd = np.meshgrid(vels, demerrs)
@@ -131,3 +132,27 @@ def test_grid_estimate_many():
     assert np.allclose(param[0, :], true_model[0, :], atol=15.0)
     assert np.allclose(param[1, :], true_model[1, :], atol=0.5)
     assert np.all(coh > 0.99)
+
+
+def test_refine_cannot_reduce_coherence():
+    """Retain the exact grid optimum, including the bounds of a search."""
+    rng = np.random.default_rng(3)
+    design = rng.normal(size=(30, 2)) * np.array([0.001, 0.4])
+    model = spurt.links.GridSearchLinearModel(
+        matrix=design, ranges=(slice(-100, 101, 5), slice(-5, 6, 1))
+    )
+    truth = np.array([[0.0, -25.0, 120.0, 5.0, 100.0], [-5.0, 5.0, -9.0, 7.0, 3.0]])
+    wrapped = np.angle(np.exp(1j * model.fwd_model(truth)))
+    p, coh = model.estimate_model_many(wrapped)
+    np.testing.assert_allclose(p[:, [0, 1, 4]], truth[:, [0, 1, 4]], atol=1e-7)
+    assert np.all(abs(p[0]) <= 100)
+    assert np.all(abs(p[1]) <= 5)
+    axes = np.meshgrid(np.arange(-100, 101, 5), np.arange(-5, 6, 1))
+    grid = np.stack(axes).reshape(2, -1)
+    responses = np.exp(1j * model.fwd_model(grid))
+    best_grid = np.max(np.abs(responses.T @ np.exp(-1j * wrapped)), axis=0) / len(
+        design
+    )
+    assert np.all(coh >= best_grid - 1e-12)
+    actual = np.abs(np.exp(1j * (model.fwd_model(p) - wrapped)).mean(axis=0))
+    np.testing.assert_allclose(actual, coh, atol=1e-12)
