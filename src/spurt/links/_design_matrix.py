@@ -34,7 +34,7 @@ def build_design_matrix(
         Interferogram edges as (nifgs, 2) array of SLC indices.
         Each row [i, j] represents an interferogram from SLC i to SLC j.
     dates : np.ndarray
-        SLC acquisition dates as datetime64[D], shape (n_slc,).
+        Acquisition times as datetime64 with sub-day precision, shape (n_slc,).
     bperp_m : np.ndarray
         Perpendicular baseline in meters per SLC, shape (n_slc,).
     wavelength_m : float
@@ -77,8 +77,7 @@ def build_design_matrix(
 
     for ii, (ref_idx, sec_idx) in enumerate(ifg_edges):
         # Temporal baseline in days
-        delta_t_days = (dates[sec_idx] - dates[ref_idx]).astype("timedelta64[D]")
-        delta_t_days = float(delta_t_days.astype(np.float64))
+        delta_t_days = (dates[sec_idx] - dates[ref_idx]) / np.timedelta64(1, "D")
 
         # Perpendicular baseline difference in meters
         delta_bperp = bperp_m[sec_idx] - bperp_m[ref_idx]

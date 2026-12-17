@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +23,7 @@ class BaselineData:
     Parameters
     ----------
     dates : np.ndarray
-        Array of dates as datetime64[D], shape (n_slc,).
+        Array of acquisition times as datetime64[D] or datetime64[s], shape (n_slc,).
     bperp_m : np.ndarray
         Perpendicular baseline in meters for each SLC, shape (n_slc,).
         Values are relative to first SLC (reference).
@@ -43,7 +44,9 @@ class BaselineData:
             raise ValueError(errmsg)
 
 
-def load_baseline_csv(filepath: str | Path) -> BaselineData:
+def load_baseline_csv(
+    filepath: str | Path, *, preserve_time: bool = False
+) -> BaselineData:
     """Load per-SLC baselines from CSV file.
 
     Supports two CSV formats:
@@ -60,6 +63,9 @@ def load_baseline_csv(filepath: str | Path) -> BaselineData:
     ----------
     filepath : str | Path
         Path to CSV file.
+    preserve_time
+        Keep UTC timestamps to the second, including multiple acquisitions
+        per day. By default, return the original day-resolution dates.
 
     Returns
     -------
@@ -75,9 +81,9 @@ def load_baseline_csv(filepath: str | Path) -> BaselineData:
     columns = [c.strip().lower() for c in header]
 
     if "date" in columns and "bperp_m" in columns:
-        return _load_per_slc_csv(filepath, columns)
+        return _load_per_slc_csv(filepath, columns, preserve_time=preserve_time)
     if "reference" in columns and "secondary" in columns and "bperp_m" in columns:
-        return _load_per_ifg_csv(filepath, columns)
+        return _load_per_ifg_csv(filepath, columns, preserve_time=preserve_time)
     errmsg = (
         f"Unrecognized CSV format in {filepath}. "
         "Expected either 'date,bperp_m' (per-SLC) or "
@@ -86,8 +92,11 @@ def load_baseline_csv(filepath: str | Path) -> BaselineData:
     raise ValueError(errmsg)
 
 
-def _load_per_slc_csv(filepath: Path, columns: list[str]) -> BaselineData:
+def _load_per_slc_csv(
+    filepath: Path, columns: list[str], *, preserve_time: bool
+) -> BaselineData:
     """Load per-SLC format CSV."""
+    parse = _parse_timestamp if preserve_time else _parse_date
     date_col = columns.index("date")
     bperp_col = columns.index("bperp_m")
 
@@ -100,10 +109,12 @@ def _load_per_slc_csv(filepath: Path, columns: list[str]) -> BaselineData:
         for row in reader:
             if not row or not row[0].strip():
                 continue
-            dates_list.append(_parse_date(row[date_col].strip()))
+            dates_list.append(parse(row[date_col].strip()))
             bperp_list.append(float(row[bperp_col].strip()))
 
-    dates = np.array(dates_list, dtype="datetime64[D]")
+    dates = np.array(
+        dates_list, dtype="datetime64[s]" if preserve_time else "datetime64[D]"
+    )
     bperp_m = np.array(bperp_list, dtype=np.float64)
 
     # Sort by date
@@ -162,7 +173,25 @@ def _parse_date(date_str: str) -> str:
     raise ValueError(errmsg)
 
 
-def _load_per_ifg_csv(filepath: Path, columns: list[str]) -> BaselineData:
+def _parse_timestamp(value: str) -> str:
+    """Parse a file name or a compact or ISO timestamp as UTC to the second."""
+    text = value.strip()
+    if text[4:5] == "-" and text[7:8] == "-":
+        timestamp = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return timestamp.isoformat(timespec="seconds")
+    match = re.search(r"(\d{8})T?(\d{6})?", text)
+    if match is None:
+        errmsg = f"Cannot parse date from: {value!r}"
+        raise ValueError(errmsg)
+    value = match[1] + (match[2] or "000000")
+    return dt.datetime.strptime(value, "%Y%m%d%H%M%S").isoformat()
+
+
+def _load_per_ifg_csv(
+    filepath: Path, columns: list[str], *, preserve_time: bool
+) -> BaselineData:
     """Load per-IFG format CSV and convert to per-SLC baselines.
 
     The interferometric baseline relationship is:
@@ -177,6 +206,7 @@ def _load_per_ifg_csv(filepath: Path, columns: list[str]) -> BaselineData:
     dates are taken from those (more reliable). Otherwise dates are extracted
     from the 'reference' and 'secondary' columns (which may be file paths).
     """
+    parse = _parse_timestamp if preserve_time else _parse_date
     ref_col = columns.index("reference")
     sec_col = columns.index("secondary")
     bperp_col = columns.index("bperp_m")
@@ -203,8 +233,8 @@ def _load_per_ifg_csv(filepath: Path, columns: list[str]) -> BaselineData:
             else:
                 ref_str = row[ref_col].strip()
                 sec_str = row[sec_col].strip()
-            ref_dates.append(_parse_date(ref_str))
-            sec_dates.append(_parse_date(sec_str))
+            ref_dates.append(parse(ref_str))
+            sec_dates.append(parse(sec_str))
             bperp_ifg.append(float(row[bperp_col].strip()))
 
     # Get unique dates sorted
@@ -220,7 +250,9 @@ def _load_per_ifg_csv(filepath: Path, columns: list[str]) -> BaselineData:
         bperp_m = np.zeros(n_slc, dtype=np.float64)
         for sec, bp in zip(sec_dates, bperp_ifg):
             bperp_m[date_to_idx[sec]] = bp
-        dates = np.array(all_dates, dtype="datetime64[D]")
+        dates = np.array(
+            all_dates, dtype="datetime64[s]" if preserve_time else "datetime64[D]"
+        )
         return BaselineData(dates=dates, bperp_m=bperp_m)
 
     # Build design matrix: A[ifg, :] has -1 at reference, +1 at secondary
@@ -245,6 +277,8 @@ def _load_per_ifg_csv(filepath: Path, columns: list[str]) -> BaselineData:
     bperp_m = np.zeros(n_slc, dtype=np.float64)
     bperp_m[1:] = result
 
-    dates = np.array(all_dates, dtype="datetime64[D]")
+    dates = np.array(
+        all_dates, dtype="datetime64[s]" if preserve_time else "datetime64[D]"
+    )
 
     return BaselineData(dates=dates, bperp_m=bperp_m)

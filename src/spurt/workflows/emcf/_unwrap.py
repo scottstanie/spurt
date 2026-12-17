@@ -130,15 +130,12 @@ def _build_link_model(
 ) -> spurt.links.GridSearchLinearModel:
     """Build link model from settings and baseline data."""
     from spurt.io import load_baseline_csv
-    from spurt.io._baseline import _parse_date
+    from spurt.io._baseline import _parse_timestamp
     from spurt.links import GridSearchLinearModel, build_design_matrix
 
     assert settings.baseline_csv is not None
-    baseline_data = load_baseline_csv(settings.baseline_csv)
-
-    # Convert stack dates to datetime64 (dates may be YYYYMMDD strings,
-    # which numpy misparses; normalize to ISO YYYY-MM-DD first)
-    stack_dates = np.array([_parse_date(d) for d in dates], dtype="datetime64[D]")
+    baseline_data = load_baseline_csv(settings.baseline_csv, preserve_time=True)
+    stack_dates = np.array([_parse_timestamp(d) for d in dates], dtype="datetime64[s]")
 
     # Build design matrix
     amat = build_design_matrix(
@@ -169,7 +166,7 @@ def _interpolate_baselines(
     Parameters
     ----------
     stack_dates : np.ndarray
-        SLC dates from the stack as datetime64[D].
+        SLC dates from the stack as datetime64, optionally including time of day.
     baseline_data : spurt.io.BaselineData
         Baseline data loaded from CSV.
 
@@ -178,24 +175,34 @@ def _interpolate_baselines(
     np.ndarray
         Perpendicular baselines matched to stack dates.
     """
-    # Check for exact match
-    if len(stack_dates) == len(baseline_data.dates) and np.all(
-        stack_dates == baseline_data.dates
+    # Orbital baselines can differ considerably between passes on one day.
+    # Accept exact pass matches (including subsets of the original stack).
+    times = baseline_data.dates
+    if len(np.unique(times)) != len(times) or len(np.unique(stack_dates)) != len(
+        stack_dates
     ):
-        return baseline_data.bperp_m
+        errmsg = "Duplicate epochs give ambiguous orbit baselines"
+        raise ValueError(errmsg)
+    order = np.argsort(times)
+    times = times[order]
+    values = baseline_data.bperp_m[order]
+    if np.isin(stack_dates, times).all():
+        return values[np.searchsorted(times, stack_dates)]
 
-    # Perpendicular baselines depend on orbital geometry, not time, so
-    # linear interpolation is only a rough approximation.
-    n_missing = np.sum(~np.isin(stack_dates, baseline_data.dates))
-    logger.warning(
-        f"Baseline dates do not match stack dates ({n_missing} dates missing"
-        f" from baseline CSV). Linearly interpolating baselines; this is only"
-        f" approximate since Bperp depends on orbital geometry, not time."
-    )
-
-    stack_days = stack_dates.astype("datetime64[D]").astype(np.float64)
-    baseline_days = baseline_data.dates.astype("datetime64[D]").astype(np.float64)
-    return np.interp(stack_days, baseline_days, baseline_data.bperp_m)
+    # Product start and scene-centre times may differ by seconds. Only
+    # fall back to calendar dates when the mapping is unambiguous.
+    days = times.astype("datetime64[D]")
+    requested = stack_dates.astype("datetime64[D]")
+    if len(np.unique(days)) != len(days) or len(np.unique(requested)) != len(requested):
+        errmsg = "Multiple passes give ambiguous dates. Supply exact UTC times."
+        raise ValueError(errmsg)
+    missing = np.count_nonzero(~np.isin(requested, days))
+    if missing:
+        logger.warning(
+            f"Linearly interpolating {missing} missing baselines. This is "
+            "approximate since Bperp depends on orbital geometry, not time."
+        )
+    return np.interp(requested.astype(np.float64), days.astype(np.float64), values)
 
 
 def _dump_tile_to_h5(

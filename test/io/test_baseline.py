@@ -457,3 +457,22 @@ def test_load_per_ifg_sentinel1_safe_paths():
         np.testing.assert_array_equal(bd.dates, expected_dates)
     finally:
         csv_path.unlink()
+
+
+def test_precise_ifg_dates(tmp_path: Path):
+    """Retain the UTC pass even if an ISO timestamp crosses a date boundary."""
+    path = tmp_path / "test.csv"
+    path.write_text(
+        "reference,secondary,bperp_m\n"
+        "2026-11-18T02:30:30.500+03:00,CAPELLA_20261118070102_20261118070108.tif,15\n"
+        "2026-11-18T02:30:30.500+03:00,20261118171124,20\n"
+    )
+    daily = load_baseline_csv(path)
+    assert daily.dates.dtype == np.dtype("datetime64[D]")
+    data = load_baseline_csv(path, preserve_time=True)
+    expected = np.array(
+        ["2026-11-17T23:30:30", "2026-11-18T07:01:02", "2026-11-18T17:11:24"],
+        dtype="datetime64[s]",
+    )
+    np.testing.assert_array_equal(data.dates, expected)
+    np.testing.assert_allclose(data.bperp_m, [0.0, 15.0, 20.0])

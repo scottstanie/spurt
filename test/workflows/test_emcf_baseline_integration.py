@@ -284,3 +284,66 @@ def test_cli_argument_parsing():
     assert parsed.look_angle_deg == 35.0
     assert parsed.velocity_range == [-80.0, 80.0, 4.0]
     assert parsed.dem_error_range == [-40.0, 40.0, 2.0]
+
+
+@pytest.mark.parametrize("timestamps", [True, False])
+def test_link_model_uses_acquisition_time(tmp_path: Path, *, timestamps: bool):
+    """Keep a sub-day time interval and two different orbits on one date."""
+    from spurt.workflows.emcf._unwrap import _build_link_model
+
+    stamps = [
+        "20261118030000",
+        "20261118150000",
+        "20261121130000",
+        "20261124120000",
+        "20261127110000",
+    ]
+    path = tmp_path / "dates.csv"
+    b = np.array([0.0, 70.0, -13.0, 22.0, 20.0])
+    path.write_text(
+        "date,bperp_m\n"
+        + "".join(f"{t if timestamps else t[:8]},{v}\n" for t, v in zip(stamps, b))
+    )
+    settings = LinkModelSettings(baseline_csv=str(path))
+    graph = spurt.graph.Hop3Graph(len(stamps))
+    if not timestamps:
+        with pytest.raises(ValueError, match="ambiguous"):
+            _build_link_model(graph, stamps, settings)
+        return
+    model = _build_link_model(graph, stamps, settings)
+    d = np.array([0.0, 12.0, 82.0, 153.0, 224.0]) / 24
+    phase = 4 * np.pi / settings.wavelength_m
+    r, s = graph.links.T
+    np.testing.assert_allclose(
+        model.matrix[:, 0], phase * (d[s] - d[r]) / 365.25 / 1000
+    )
+    np.testing.assert_allclose(
+        model.matrix[:, 1],
+        phase
+        * (b[s] - b[r])
+        / (settings.slant_range_m * np.sin(settings.look_angle_rad)),
+    )
+
+
+def test_subday_stack_with_daily_baselines(tmp_path: Path):
+    """Match each orbit by date when daily baselines suffice."""
+    from spurt.workflows.emcf._unwrap import _build_link_model
+
+    stamps = [
+        "20261118T150000",
+        "20261121T130000",
+        "20261124T120000",
+        "20261127T110000",
+    ]
+    path = tmp_path / "dates.csv"
+    path.write_text(
+        "date,bperp_m\n20261118,0\n20261121,90\n20261124,-50\n20261127,10\n"
+    )
+    settings = LinkModelSettings(baseline_csv=str(path))
+    graph = spurt.graph.Hop3Graph(len(stamps))
+    model = _build_link_model(graph, stamps, settings)
+    phase = 4 * np.pi / settings.wavelength_m
+    assert model.matrix[0, 0] == pytest.approx(phase * 70 / 24 / 365.25 / 1000)
+    assert model.matrix[0, 1] == pytest.approx(
+        phase * 90 / settings.slant_range_m / np.sin(settings.look_angle_rad)
+    )
