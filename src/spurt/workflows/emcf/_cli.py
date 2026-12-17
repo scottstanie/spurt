@@ -82,6 +82,18 @@ def main(args=None):
         help="Scale factor used in computing edge costs for temporal unwrapping.",
     )
     parser.add_argument(
+        "--s-cost-type",
+        choices=["constant", "distance", "centroid"],
+        default="constant",
+        help="Spatial unwrapping costs.",
+    )
+    parser.add_argument(
+        "--s-cost-scale",
+        type=float,
+        default=100.0,
+        help="Scale for spatial unwrapping edge costs.",
+    )
+    parser.add_argument(
         "--pts-per-tile",
         type=int,
         default=800000,
@@ -207,6 +219,8 @@ def main(args=None):
         num_parallel_tiles=parsed_args.unwrap_parallel_tiles,
         t_cost_scale=parsed_args.t_cost_scale,
         t_cost_type=parsed_args.t_cost_type,
+        s_cost_type=parsed_args.s_cost_type,
+        s_cost_scale=parsed_args.s_cost_scale,
     )
 
     # Create merger settings

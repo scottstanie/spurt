@@ -347,3 +347,43 @@ def test_subday_stack_with_daily_baselines(tmp_path: Path):
     assert model.matrix[0, 1] == pytest.approx(
         phase * 90 / settings.slant_range_m / np.sin(settings.look_angle_rad)
     )
+
+
+def test_spatial_cost_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Pass spatial costs to the EMCF solver independently of temporal costs."""
+    from types import SimpleNamespace
+
+    from spurt.workflows.emcf import _cli
+
+    stack = SimpleNamespace(slc_files=dict.fromkeys(range(5)))
+    monkeypatch.setattr(
+        spurt.io.SLCStackReader, "from_phase_linked_directory", lambda *_a, **_k: stack
+    )
+    used = []
+    for name in (
+        "get_tiles",
+        "compute_phasediff_deciles",
+        "get_bulk_offsets",
+        "merge_tiles",
+    ):
+        monkeypatch.setattr(_cli, name, lambda *_a: None)
+    monkeypatch.setattr(_cli, "unwrap_tiles", lambda *a: used.append(a[3]))
+    _cli.main(
+        [
+            "-i",
+            str(tmp_path),
+            "-o",
+            str(tmp_path / "out"),
+            "--tempdir",
+            str(tmp_path / "scratch"),
+            "--s-cost-type",
+            "distance",
+            "--s-cost-scale",
+            "24.5",
+            "--t-cost-type",
+            "centroid",
+        ]
+    )
+    assert used[0].s_cost_type == "distance"
+    assert used[0].s_cost_scale == 24.5
+    assert used[0].t_cost_type == "centroid"
