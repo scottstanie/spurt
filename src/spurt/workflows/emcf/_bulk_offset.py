@@ -1,7 +1,8 @@
+import warnings
+
 import h5py
 import numpy as np
 from numpy.typing import ArrayLike
-from ortools.linear_solver import pywraplp
 
 import spurt
 
@@ -168,6 +169,17 @@ def _solve_int_offsets(
         L1 norm of flows for each overlapping tile pair. A non-zero value is an
         indication of possible inconsistency.
     """
+    # OR-Tools 9.15 can crash in PyInit__pywraplp on Python 3.13 if the
+    # SWIG type warnings become errors. Only a multi-tile merge needs it.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            r"builtin type (SwigPyPacked|SwigPyObject|swigvarlink) "
+            r"has no __module__ attribute",
+            DeprecationWarning,
+        )
+        from ortools.linear_solver import pywraplp
+
     npts: int = len(labels)
     nlinks: int = len(olaps)
     int32_max = np.iinfo(np.int32).max

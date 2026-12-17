@@ -6,7 +6,6 @@ from multiprocessing import get_context
 
 import numpy as np
 from numpy.typing import ArrayLike
-from ortools.graph.python import min_cost_flow
 
 from ..graph import PlanarGraphInterface, order_points
 from ..utils import get_cpu_count, logger
@@ -323,7 +322,8 @@ def solve_mcf(
         errmsg = "MCF unbalanced. Sum of residues in non-zero."
         raise ValueError(errmsg)
 
-    # Set up the solver
+    from ortools.graph.python import min_cost_flow
+
     smcf = min_cost_flow.SimpleMinCostFlow()
 
     # Add arcs in increasing index / forward direction
